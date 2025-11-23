@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>讯飞星火AI助手</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f5f5f5;
+            color: #333;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: white;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+            border-radius: 8px;
+            margin-top: 20px;
+        }
+        header {
+            text-align: center;
+            padding: 20px 0;
+            border-bottom: 1px solid #eee;
+        }
+        h1 {
+            color: #4a6cf7;
+        }
+        .chat-container {
+            margin: 20px 0;
+        }
+        .message {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            max-width: 80%;
+        }
+        .user-message {
+            background-color: #e3f2fd;
+            margin-left: auto;
+        }
+        .ai-message {
+            background-color: #f5f5f5;
+            margin-right: auto;
+        }
+        .input-area {
+            margin-top: 20px;
+            display: flex;
+        }
+        #user-input {
+            flex: 1;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+        #send-btn {
+            padding: 10px 20px;
+            margin-left: 10px;
+            background-color: #4a6cf7;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        #send-btn:hover {
+            background-color: #3a5ce5;
+        }
+        .status {
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 4px;
+            text-align: center;
+        }
+        .connected {
+            background-color: #e8f5e9;
+            color: #2e7d32;
+        }
+        .disconnected {
+            background-color: #ffebee;
+            color: #c62828;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>讯飞星火AI助手</h1>
+            <p>基于讯飞星火API的智能对话系统</p>
+        </header>
+        
+        <div class="status disconnected" id="connection-status">
+            未连接到讯飞星火API
+        </div>
+        
+        <div class="chat-container" id="chat-container">
+            <div class="message ai-message">
+                您好！我是讯飞星火AI助手，我可以回答问题、创作文字等。请在下方输入您的问题。
+            </div>
+        </div>
+        
+        <div class="input-area">
+            <input type="text" id="user-input" placeholder="请输入您的问题..." />
+            <button id="send-btn">发送</button>
+        </div>
+    </div>
+
+    <script>
+        // 从后端获取配置信息
+        let sparkConfig = null;
+        let ws = null;
+        let isConnected = false;
+
+        // DOM元素
+        const chatContainer = document.getElementById('chat-container');
+        const userInput = document.getElementById('user-input');
+        const sendBtn = document.getElementById('send-btn');
+        const connectionStatus = document.getElementById('connection-status');
+
+        // 添加消息到聊天框
+        function addMessage(content, isUser = false) {
+            const messageDiv = document.createElement('div');
+            messageDiv.classList.add('message');
+            messageDiv.classList.add(isUser ? 'user-message' : 'ai-message');
+            messageDiv.textContent = content;
+            chatContainer.appendChild(messageDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        // 获取后端配置
+        async function fetchConfig() {
+            try {
+                const response = await fetch('/api/config');
+                if (response.ok) {
+                    sparkConfig = await response.json();
+                    console.log('成功获取配置:', sparkConfig);
+                    // 配置获取成功后尝试连接
+                    connectWebSocket();
+                } else {
+                    console.error('获取配置失败:', response.status);
+                    addMessage('获取API配置失败，请检查服务器连接');
+                }
+            } catch (error) {
+                console.error('获取配置时出错:', error);
+                addMessage('连接服务器失败，请检查网络连接');
+            }
+        }
+
+        // 发送消息到后端API
+        function sendMessage(content) {
+            if (!isConnected || !ws) {
+                // 如果WebSocket未连接，尝试通过HTTP发送请求
+                sendViaHttp(content);
+                return;
+            }
+
+            const messageData = {
+                header: {
+                    app_id: sparkConfig.appId
+                },
+                parameter: {
+                    chat: {
+                        domain: sparkConfig.domain,
+                        temperature: 0.5,
+                        max_tokens: 2048
+                    }
+                },
+                payload: {
+                    message: {
+                        text: [
+                            { role: "user", content: content }
+                        ]
+                    }
+                }
+            };
+
+            try {
+                ws.send(JSON.stringify(messageData));
+            } catch (error) {
+                console.error('发送消息失败:', error);
+                addMessage('发送消息失败，请重试', false);
+            }
+        }
+
+        // 通过HTTP发送消息（备用方案）
+        async function sendViaHttp(content) {
+            try {
+                addMessage('正在通过HTTP请求获取回复...', false);
+                // 这里需要后端实现相应的HTTP接口
+                // 由于目前后端未实现HTTP接口，暂时显示提示
+                addMessage('后端HTTP接口尚未实现，当前仅支持WebSocket连接', false);
+            } catch (error) {
+                console.error('HTTP请求失败:', error);
+                addMessage('请求失败，请重试', false);
+            }
+        }
+
+        // 连接到WebSocket
+        function connectWebSocket() {
+            if (!sparkConfig) {
+                connectionStatus.textContent = '正在获取API配置...';
+                return;
+            }
+
+            // 更新状态
+            connectionStatus.textContent = '正在连接讯飞星火API...';
+            connectionStatus.className = 'status disconnected';
+
+            // 连接到后端WebSocket代理
+            try {
+                // 使用相对路径连接到后端WebSocket代理
+                ws = new WebSocket('ws://' + window.location.host + '/api/ws-proxy');
+
+                ws.onopen = function(event) {
+                    console.log('WebSocket连接已建立');
+                    isConnected = true;
+                    connectionStatus.textContent = '已连接到讯飞星火API';
+                    connectionStatus.className = 'status connected';
+                };
+
+                ws.onmessage = function(event) {
+                    try {
+                        const response = JSON.parse(event.data);
+                        console.log('收到响应:', response);
+                        
+                        // 解析API响应并显示结果
+                        if (response.payload && response.payload.choices && response.payload.choices.text) {
+                            const result = response.payload.choices.text.map(item => item.content).join('');
+                            addMessage(result);
+                        } else if (response.text) {
+                            addMessage(response.text);
+                        } else {
+                            addMessage('收到API响应，但格式不符合预期');
+                        }
+                    } catch (error) {
+                        console.error('解析响应失败:', error);
+                        addMessage('解析API响应失败');
+                    }
+                };
+
+                ws.onerror = function(error) {
+                    console.error('WebSocket错误:', error);
+                    connectionStatus.textContent = '连接到讯飞星火API失败';
+                    addMessage('连接到讯飞星火API失败，请检查服务器配置。', false);
+                };
+
+                ws.onclose = function(event) {
+                    console.log('WebSocket连接已关闭:', event);
+                    connectionStatus.textContent = '与讯飞星火API的连接已断开';
+                    connectionStatus.className = 'status disconnected';
+                    isConnected = false;
+                };
+            } catch (error) {
+                console.error('创建WebSocket连接失败:', error);
+                connectionStatus.textContent = 'WebSocket连接失败';
+                addMessage('WebSocket连接失败，请检查服务器配置。', false);
+            }
+        }
+
+        // 事件监听
+        sendBtn.addEventListener('click', function() {
+            const message = userInput.value.trim();
+            if (message) {
+                addMessage(message, true);
+                sendMessage(message);
+                userInput.value = '';
+            }
+        });
+
+        userInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendBtn.click();
+            }
+        });
+
+        // 页面加载完成后获取配置并连接WebSocket
+        window.onload = function() {
+            fetchConfig();
+        };
+    </script>
+</body>
+</html>
